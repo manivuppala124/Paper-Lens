@@ -125,7 +125,6 @@ export const getUserPapers = async (token) => {
   
   return response.json();
 };
-<<<<<<< HEAD
 
 // ==================== ENHANCED APIs ====================
 
@@ -212,5 +211,3 @@ export const synthesizePapers = async (paperIds, papersInfo, synthesisQuery, tok
   
   return response.json();
 };
-=======
->>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba

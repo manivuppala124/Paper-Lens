@@ -3,6 +3,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: var(--z-modal-backdrop);
   display: flex;
@@ -195,7 +196,6 @@
 
 .typing-dot:nth-child(3) {
   animation-delay: 0.3s;
-<<<<<<< HEAD
 }
 
 /* Confidence Badge */
@@ -259,6 +259,4 @@
   border-top-color: var(--color-primary);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
-=======
->>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 }
