@@ -210,6 +210,7 @@ from routes.protected import router as protected_router
 from auth.firebase_auth import verify_token
 from rank_papers import rank_papers
 from rag_service import process_pdf_and_create_vectorstore, answer_question_with_rag, get_paper_id_from_url
+<<<<<<< HEAD
 from enhanced_rag_service import (
     process_paper_with_source_priority,
     answer_question_with_enhanced_rag,
@@ -219,6 +220,8 @@ from enhanced_rag_service import (
     vector_stores as enhanced_vector_stores
 )
 from multi_paper_comparison import compare_multiple_papers, synthesize_across_papers
+=======
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 import os
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
@@ -262,6 +265,7 @@ class QuestionRequest(BaseModel):
 class SavePaperRequest(BaseModel):
     paper: dict
 
+<<<<<<< HEAD
 class EnhancedQuestionRequest(BaseModel):
     pdf_url: str
     question: str
@@ -277,15 +281,25 @@ class SynthesisRequest(BaseModel):
     papers_info: List[dict]
     synthesis_query: str
 
+=======
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 # -----------------------
 # Async fetch papers
 # -----------------------
 async def fetch_papers(query: str, retries=5, delay=5):
+<<<<<<< HEAD
     """Async fetch papers from Semantic Scholar with enhanced metadata."""
     url = "https://api.semanticscholar.org/graph/v1/paper/search"
     params = {
         "query": query,
         "fields": "title,abstract,authors,url,year,citationCount,openAccessPdf,externalIds,publicationTypes,venue",
+=======
+    """Async fetch papers from Semantic Scholar with retries."""
+    url = "https://api.semanticscholar.org/graph/v1/paper/search"
+    params = {
+        "query": query,
+        "fields": "title,abstract,authors,url,year",
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
         "limit": 20,
     }
 
@@ -295,6 +309,7 @@ async def fetch_papers(query: str, retries=5, delay=5):
                 response = await client.get(url, params=params)
                 if response.status_code == 200:
                     data = response.json()
+<<<<<<< HEAD
                     papers = []
                     for p in data.get("data", []):
                         # Extract PDF URL if available
@@ -304,11 +319,16 @@ async def fetch_papers(query: str, retries=5, delay=5):
                             pdf_url = open_access["url"]
                         
                         papers.append({
+=======
+                    papers = [
+                        {
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
                             "title": p.get("title"),
                             "abstract": p.get("abstract"),
                             "authors": ", ".join([a["name"] for a in p.get("authors", [])]),
                             "year": p.get("year"),
                             "url": p.get("url"),
+<<<<<<< HEAD
                             "pdf_url": pdf_url,
                             "citation_count": p.get("citationCount", 0),
                             "venue": p.get("venue"),
@@ -316,6 +336,11 @@ async def fetch_papers(query: str, retries=5, delay=5):
                             "publication_types": p.get("publicationTypes", []),
                             "open_access": pdf_url is not None
                         })
+=======
+                        }
+                        for p in data.get("data", [])
+                    ]
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
                     print(f"[DEBUG] Fetched {len(papers)} papers for query: '{query}'")
                     return papers
                 elif response.status_code == 429:
@@ -371,7 +396,11 @@ async def search_papers(request: SearchRequest, decoded=Depends(verify_token)):
         raise HTTPException(status_code=500, detail=str(e))
 
 # -----------------------
+<<<<<<< HEAD
 # Fetch and process paper (LEGACY - for backwards compatibility)
+=======
+# Fetch and process paper
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 # -----------------------
 @app.post("/api/fetch-paper")
 async def fetch_paper(request: FetchPaperRequest, decoded=Depends(verify_token)):
@@ -394,6 +423,7 @@ async def fetch_paper(request: FetchPaperRequest, decoded=Depends(verify_token))
         raise HTTPException(status_code=500, detail=str(e))
 
 # -----------------------
+<<<<<<< HEAD
 # Enhanced fetch with source priority pipeline
 # -----------------------
 @app.post("/api/fetch-paper-enhanced")
@@ -449,6 +479,9 @@ async def fetch_paper_enhanced(request: FetchPaperRequest, decoded=Depends(verif
 
 # -----------------------
 # Ask question using RAG (LEGACY)
+=======
+# Ask question using RAG
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 # -----------------------
 @app.post("/api/ask-question")
 async def ask_question(request: QuestionRequest, decoded=Depends(verify_token)):
@@ -478,6 +511,7 @@ async def ask_question(request: QuestionRequest, decoded=Depends(verify_token)):
         raise HTTPException(status_code=500, detail=str(e))
 
 # -----------------------
+<<<<<<< HEAD
 # Enhanced Q&A with confidence and citations
 # -----------------------
 @app.post("/api/ask-question-enhanced")
@@ -594,6 +628,8 @@ async def synthesize_papers(request: SynthesisRequest, decoded=Depends(verify_to
         raise HTTPException(status_code=500, detail=str(e))
 
 # -----------------------
+=======
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 # Save paper to user history
 # -----------------------
 @app.post("/api/user/save-paper")

@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+<<<<<<< HEAD
 import { fetchPaper, askQuestion, fetchPaperEnhanced, askQuestionEnhanced } from '../services/api';
+=======
+import { fetchPaper, askQuestion } from '../services/api';
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
 
 export default function ChatModal({ paper, token, onClose }) {
   const [messages, setMessages] = useState([]);
@@ -7,7 +11,10 @@ export default function ChatModal({ paper, token, onClose }) {
   const [loading, setLoading] = useState(false);
   const [paperReady, setPaperReady] = useState(false);
   const [processingPaper, setProcessingPaper] = useState(true);
+<<<<<<< HEAD
   const [sourceType, setSourceType] = useState(null);
+=======
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -38,6 +45,7 @@ export default function ChatModal({ paper, token, onClose }) {
     }
 
     try {
+<<<<<<< HEAD
       // Use enhanced API with source priority pipeline
       const paperInfo = {
         title: paper.title,
@@ -69,6 +77,15 @@ export default function ChatModal({ paper, token, onClose }) {
       }]);
     } catch (err) {
       console.error('Paper processing error:', err);
+=======
+      await fetchPaper(pdfUrl, paper.title, token);
+      setPaperReady(true);
+      setMessages([{
+        role: 'assistant',
+        content: `I've processed the paper "${paper.title}". Ask me anything about it!`
+      }]);
+    } catch (err) {
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
       setMessages([{
         role: 'system',
         content: 'Failed to process the paper. The PDF might not be accessible or there was a processing error. You can still try asking questions.'
@@ -92,6 +109,7 @@ export default function ChatModal({ paper, token, onClose }) {
 
     try {
       const pdfUrl = paper.url || paper.pdf_url || paper.paper?.url;
+<<<<<<< HEAD
       
       // Use enhanced API with confidence and citations
       const paperInfo = {
@@ -116,6 +134,16 @@ export default function ChatModal({ paper, token, onClose }) {
       }]);
     } catch (err) {
       console.error('Question error:', err);
+=======
+      const response = await askQuestion(pdfUrl, userMessage, token);
+      
+      // Add assistant response
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: response.answer
+      }]);
+    } catch (err) {
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
       setMessages(prev => [...prev, {
         role: 'system',
         content: 'Failed to get answer. Please try again.'
@@ -177,6 +205,7 @@ export default function ChatModal({ paper, token, onClose }) {
                         </svg>
                       </div>
                       <span className="chat-assistant-name">AI Assistant</span>
+<<<<<<< HEAD
                       
                       {/* Show confidence score if available */}
                       {message.confidence !== undefined && (
@@ -207,6 +236,11 @@ export default function ChatModal({ paper, token, onClose }) {
                       {message.sourceType === 'gemini_reasoning' && '🤖 General Knowledge'}
                     </div>
                   )}
+=======
+                    </div>
+                  )}
+                  <p>{message.content}</p>
+>>>>>>> 06fed87f0ddc2180810feb2b99f1cd40e9b0ebba
                 </div>
               </div>
             ))}
