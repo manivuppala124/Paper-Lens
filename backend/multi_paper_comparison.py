@@ -146,11 +146,7 @@ Comparison:"""
             }
         
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(
-            model_name='gemini-2.0-flash-exp',
-            system_instruction="You are PaperLens. Provide detailed, citation-rich comparisons of research papers. Be precise and objective."
-        )
-        
+        model = genai.GenerativeModel('gemini-2.0-flash-exp')
         response = await asyncio.to_thread(model.generate_content, prompt)
         comparison_text = response.text
         
@@ -275,11 +271,7 @@ Synthesis:"""
     # Generate synthesis
     api_key = os.getenv('GOOGLE_GEMINI_API_KEY')
     genai.configure(api_key=api_key)
-    model = genai.GenerativeModel(
-        model_name='gemini-2.0-flash-exp',
-        system_instruction="You are PaperLens. Synthesize information from multiple sources with proper citations."
-    )
-    
+    model = genai.GenerativeModel('gemini-2.0-flash-exp')
     response = await asyncio.to_thread(model.generate_content, prompt)
     synthesis_text = response.text
     

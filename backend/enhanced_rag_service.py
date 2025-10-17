@@ -12,6 +12,8 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 from typing import List, Dict, Optional, Tuple
 import time
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse, parse_qs
 from dotenv import load_dotenv
 import google.generativeai as genai
 import asyncio
@@ -99,6 +101,13 @@ class EnhancedVectorStore:
 
 # ==================== PDF Processing ====================
 
+def _is_pdf_bytes(data: Optional[bytes]) -> bool:
+    try:
+        return bool(data) and data[:4] == b'%PDF'
+    except Exception:
+        return False
+
+
 def download_pdf_with_fallback(url: str, max_retries: int = 3) -> Optional[bytes]:
     """
     Download PDF with status code handling
@@ -106,13 +115,18 @@ def download_pdf_with_fallback(url: str, max_retries: int = 3) -> Optional[bytes
     """
     for attempt in range(max_retries):
         try:
-            response = requests.get(url, timeout=60, allow_redirects=True)
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (PaperLens/1.0)'
+            }
+            response = requests.get(url, timeout=60, allow_redirects=True, headers=headers, stream=True)
 
             if response.status_code == 200:
                 # Check if it's actually a PDF
                 content_type = response.headers.get('Content-Type', '')
-                if 'pdf' in content_type.lower() or url.lower().endswith('.pdf'):
-                    return response.content
+                # Accept mislabelled PDFs by checking magic bytes
+                raw_bytes = response.content if response.content else response.raw.read()
+                if 'pdf' in content_type.lower() or url.lower().endswith('.pdf') or _is_pdf_bytes(raw_bytes):
+                    return raw_bytes
                 else:
                     print(f"[WARN] URL returned non-PDF content: {content_type}")
                     return None
@@ -142,6 +156,71 @@ def download_pdf_with_fallback(url: str, max_retries: int = 3) -> Optional[bytes
                 time.sleep(3)
 
     return None
+def resolve_pdf_url(url: str) -> Optional[str]:
+    """Resolve common landing URLs to direct PDF URLs (arXiv, OpenReview, simple HTML crawl)."""
+    try:
+        u = (url or '').strip()
+        if not u:
+            return None
+        if u.lower().endswith('.pdf'):
+            return u
+
+        # arXiv abs -> pdf
+        if 'arxiv.org/abs/' in u:
+            paper_id = u.split('arxiv.org/abs/')[1].split('#')[0].split('?')[0]
+            return f"https://arxiv.org/pdf/{paper_id}.pdf"
+
+        # arXiv /pdf without .pdf
+        if 'arxiv.org/pdf/' in u and not u.lower().endswith('.pdf'):
+            return u + '.pdf'
+
+        # OpenReview forum -> pdf?id=
+        if 'openreview.net/forum' in u and 'id=' in u:
+            parsed = urlparse(u)
+            q = parse_qs(parsed.query)
+            pid = q.get('id', [None])[0]
+            if pid:
+                return f"https://openreview.net/pdf?id={pid}"
+
+        # Follow redirects to a direct PDF
+        try:
+            r = requests.get(u, allow_redirects=True, timeout=25, stream=True)
+            if r.status_code == 200 and 'pdf' in (r.headers.get('Content-Type') or '').lower():
+                return r.url
+        except Exception:
+            pass
+
+        # Simple HTML crawl for .pdf links
+        try:
+            r2 = requests.get(u, timeout=25)
+            if r2.status_code == 200 and 'text/html' in (r2.headers.get('Content-Type') or '') and r2.text:
+                pdf_links: list[str] = []
+
+                class LinkParser(HTMLParser):
+                    def handle_starttag(self, tag, attrs):
+                        if tag.lower() == 'a':
+                            href = dict(attrs).get('href', '')
+                            if href and '.pdf' in href.lower():
+                                pdf_links.append(href)
+
+                parser = LinkParser()
+                parser.feed(r2.text)
+
+                for href in pdf_links:
+                    candidate = urljoin(u, href)
+                    try:
+                        ok = requests.head(candidate, allow_redirects=True, timeout=15)
+                        if 'pdf' in (ok.headers.get('Content-Type') or '').lower():
+                            return candidate
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+        return None
+    except Exception:
+        return None
+
 
 
 def extract_text_from_pdf(pdf_content: bytes) -> str:
@@ -188,14 +267,17 @@ def split_text_into_chunks(text: str, chunk_size: int = 1000, overlap: int = 200
 
 # ==================== Source Priority Pipeline ====================
 
-def fetch_semantic_scholar_pdf(paper_url: str, paper_id: str) -> Optional[str]:
+def fetch_semantic_scholar_pdf(paper_url: str, paper_id: str, external_ids: Optional[Dict] = None, title: str = '') -> Optional[str]:
     """
     Attempt to fetch PDF URL from Semantic Scholar
     Returns: PDF URL if available, None otherwise
     """
     try:
         # Extract paper ID from URL if needed
-        if 'semanticscholar.org' in paper_url:
+        if external_ids and external_ids.get('DOI'):
+            s2_paper_id = external_ids['DOI']
+            api_url = f"https://api.semanticscholar.org/graph/v1/paper/DOI:{s2_paper_id}"
+        elif 'semanticscholar.org' in paper_url:
             # Example URL forms:
             # https://www.semanticscholar.org/paper/{slug}/{paper-id}
             # We'll attempt to call the API directly with the trailing slug/paper-id part
@@ -205,7 +287,8 @@ def fetch_semantic_scholar_pdf(paper_url: str, paper_id: str) -> Optional[str]:
             return None
 
         # Call Semantic Scholar API to get PDF link
-        api_url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_paper_id}"
+        if 'api.semanticscholar.org/graph' not in locals():
+            api_url = f"https://api.semanticscholar.org/graph/v1/paper/{s2_paper_id}"
         params = {'fields': 'openAccessPdf,externalIds'}
 
         response = requests.get(api_url, params=params, timeout=15)
@@ -219,6 +302,24 @@ def fetch_semantic_scholar_pdf(paper_url: str, paper_id: str) -> Optional[str]:
                 print(f"[INFO] Found Semantic Scholar PDF: {open_access_pdf['url']}")
                 return open_access_pdf['url']
 
+        # As an extra attempt, search by title to get openAccessPdf
+        if not external_ids and title:
+            try:
+                q = title.strip()
+                api_search = "https://api.semanticscholar.org/graph/v1/paper/search"
+                params = { 'query': q, 'fields': 'openAccessPdf,externalIds', 'limit': 1 }
+                resp = requests.get(api_search, params=params, timeout=15)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    hits = data.get('data') or []
+                    if hits:
+                        hit = hits[0]
+                        oapdf = (hit.get('openAccessPdf') or {}).get('url')
+                        if oapdf:
+                            print(f"[INFO] Found S2 PDF via search: {oapdf}")
+                            return oapdf
+            except Exception as e:
+                print(f"[WARN] S2 search by title failed: {e}")
         return None
 
     except Exception as e:
@@ -246,9 +347,24 @@ def process_paper_with_source_priority(paper_info: Dict, paper_id: str) -> Tuple
 
     vector_store = EnhancedVectorStore(paper_id, paper_info)
 
+    # ========== PRIORITY 0: Resolve direct PDF from provided URL ==========
+    resolved_from_url = resolve_pdf_url(paper_url)
+    direct_pdf = paper_info.get('pdf_url') or resolved_from_url
+    if direct_pdf:
+        pdf_content = download_pdf_with_fallback(direct_pdf)
+        if pdf_content:
+            text = extract_text_from_pdf(pdf_content)
+            if text and len(text) > 500:
+                chunks = split_text_into_chunks(text)
+                if chunks:
+                    vector_store.add_documents(chunks, source_type='semantic_scholar_pdf')
+                    vector_stores[paper_id] = vector_store
+                    store_paper_metadata(paper_id, paper_info)
+                    return vector_store, 'semantic_scholar_pdf'
+
     # ========== PRIORITY 1: Semantic Scholar PDF ==========
     print("[STEP 1] Trying Semantic Scholar PDF...")
-    s2_pdf_url = fetch_semantic_scholar_pdf(paper_url, paper_id)
+    s2_pdf_url = fetch_semantic_scholar_pdf(paper_url, paper_id, paper_info.get('externalIds') or paper_info.get('external_ids'), title)
 
     if s2_pdf_url:
         pdf_content = download_pdf_with_fallback(s2_pdf_url)
@@ -274,6 +390,14 @@ def process_paper_with_source_priority(paper_info: Dict, paper_id: str) -> Tuple
         print(f"[WARN] arXiv search failed: {e}")
         arxiv_paper = None
 
+    # If externalIds contains arXiv ID, prefer it
+    if not arxiv_paper:
+        ex = paper_info.get('externalIds') or paper_info.get('external_ids') or {}
+        arxiv_id = ex.get('ArXiv') or ex.get('ARXIV') or ex.get('arxiv')
+        if arxiv_id:
+            arxiv_pdf_url = f"https://arxiv.org/pdf/{arxiv_id}.pdf"
+            arxiv_paper = {'pdf_url': arxiv_pdf_url}
+
     if arxiv_paper and arxiv_paper.get('pdf_url'):
         arxiv_pdf_url = arxiv_paper['pdf_url']
         pdf_content = ArxivService.download_pdf(arxiv_pdf_url)
@@ -295,8 +419,33 @@ def process_paper_with_source_priority(paper_info: Dict, paper_id: str) -> Tuple
 
     print("[INFO] arXiv PDF not available or failed")
 
-    # ========== PRIORITY 3: Metadata Only ==========
-    print("[STEP 3] Using metadata only (title + abstract)")
+    # ========== PRIORITY 3: Unpaywall DOI PDF ==========
+    print("[STEP 3] Trying Unpaywall via DOI...")
+    doi = (paper_info.get('externalIds') or {}).get('DOI') or (paper_info.get('external_ids') or {}).get('DOI')
+    if doi:
+        try:
+            upw = requests.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": "openaccess@paperlens.local"}, timeout=15)
+            if upw.status_code == 200:
+                data = upw.json()
+                best_oa = data.get('best_oa_location') or {}
+                pdf_url = best_oa.get('url_for_pdf') or best_oa.get('url')
+                if pdf_url:
+                    pdf_content = download_pdf_with_fallback(pdf_url)
+                    if pdf_content:
+                        text = extract_text_from_pdf(pdf_content)
+                        if text and len(text) > 500:
+                            chunks = split_text_into_chunks(text)
+                            if chunks:
+                                vector_store.add_documents(chunks, source_type='unpaywall_pdf')
+                                vector_stores[paper_id] = vector_store
+                                store_paper_metadata(paper_id, paper_info)
+                                print("[SUCCESS] Processed Unpaywall PDF")
+                                return vector_store, 'semantic_scholar_pdf'
+        except Exception as e:
+            print(f"[WARN] Unpaywall lookup failed: {e}")
+
+    # ========== PRIORITY 4: Metadata Only ==========
+    print("[STEP 4] Using metadata only (title + abstract)")
 
     metadata_text = f"Title: {title}\n\nAbstract: {abstract}\n\nAuthors: {authors}"
 
@@ -463,7 +612,7 @@ Provide the answer below:
                 )
 
         elif source_type == 'metadata':
-            # Metadata only: Lower confidence
+            # Metadata fallback with clear disclaimer
             if not chunks:
                 confidence = 15
                 answer = "I only have limited metadata (title and abstract) for this paper. I cannot answer specific questions without the full text."
@@ -509,7 +658,7 @@ Provide the answer below:
                 )
 
         else:
-            # No source available: Gemini reasoning only (last resort)
+            # General knowledge fallback with disclaimer
             paper_title = vector_store.paper_info.get('title', 'Unknown Paper')
 
             prompt = f"""You are PaperLens, an AI research assistant.

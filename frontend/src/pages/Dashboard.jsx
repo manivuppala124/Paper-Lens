@@ -3,7 +3,7 @@ import { AuthContext } from '../App';
 import { signOut } from 'firebase/auth';
 import { auth } from '../firebase';
 import { useNavigate } from 'react-router-dom';
-import { searchPapers, fetchPaper, askQuestion, savePaper, getUserPapers } from '../services/api';
+import { searchPapers, fetchPaperEnhanced, comparePapers, savePaper, getUserPapers, chatbotMessage } from '../services/api';
 import SearchBar from '../components/SearchBar';
 import PaperCard from '../components/PaperCard';
 import ChatModal from '../components/ChatModal';
@@ -19,6 +19,14 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [selectedPaper, setSelectedPaper] = useState(null);
   const [showChat, setShowChat] = useState(false);
+  const [selectedForCompare, setSelectedForCompare] = useState([]);
+  const [showCompare, setShowCompare] = useState(false);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareResult, setCompareResult] = useState(null);
+  const [showBot, setShowBot] = useState(false);
+  const [botMessages, setBotMessages] = useState([]);
+  const [botInput, setBotInput] = useState('');
+  const [botLoading, setBotLoading] = useState(false);
   const [userPapers, setUserPapers] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
@@ -73,6 +81,59 @@ export default function Dashboard() {
     }
   };
 
+  const toggleSelectForCompare = (paper) => {
+    setSelectedForCompare((prev) => {
+      const exists = prev.find((p) => (p.url || p.pdf_url) === (paper.url || paper.pdf_url));
+      if (exists) return prev.filter((p) => (p.url || p.pdf_url) !== (paper.url || paper.pdf_url));
+      return [...prev, paper];
+    });
+  };
+
+  const runCompare = async (comparisonQuery) => {
+    const valid = selectedForCompare.filter((p) => (p.url || p.pdf_url || p.paper?.url));
+    if (valid.length < 2) return;
+    setCompareLoading(true);
+    setCompareResult(null);
+    try {
+      // Ensure vector stores exist via enhanced fetch
+      await Promise.all(valid.map((paper) => {
+        const pdfUrl = paper.url || paper.pdf_url || paper.paper?.url;
+        const paperInfo = {
+          title: paper.title,
+          authors: paper.authors,
+          year: paper.year,
+          abstract: paper.abstract,
+          url: pdfUrl
+        };
+        return fetchPaperEnhanced(pdfUrl, paper.title, paperInfo, token);
+      }));
+
+      const paperIds = valid.map((paper) => {
+        const url = paper.url || paper.pdf_url || paper.paper?.url;
+        // must match backend get_paper_id_from_url hashing; backend uses abs(hash(url)) as string
+        // We can't compute Python's hash here; backend maps by URL → paper_id internally when fetching.
+        // So send papers_info and let backend retrieve by URL-derived IDs.
+        return url; // placeholder; backend uses papers_info order
+      });
+
+      const papersInfo = valid.map((paper) => ({
+        title: paper.title,
+        authors: paper.authors,
+        year: paper.year,
+        abstract: paper.abstract,
+        url: paper.url || paper.pdf_url || paper.paper?.url
+      }));
+
+      const result = await comparePapers(paperIds, papersInfo, comparisonQuery, token);
+      setCompareResult(result);
+    } catch (e) {
+      console.error('Comparison failed', e);
+      setCompareResult({ comparison: 'Comparison failed. Please try again.' });
+    } finally {
+      setCompareLoading(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await signOut(auth);
@@ -91,6 +152,23 @@ export default function Dashboard() {
       document.documentElement.setAttribute('data-theme', 'dark');
     } else {
       document.documentElement.removeAttribute('data-theme');
+    }
+  };
+
+  const sendBotMessage = async (e) => {
+    e.preventDefault();
+    const msg = botInput.trim();
+    if (!msg || botLoading) return;
+    setBotInput('');
+    setBotMessages((prev) => [...prev, { role: 'user', content: msg }]);
+    setBotLoading(true);
+    try {
+      const res = await chatbotMessage(msg, token);
+      setBotMessages((prev) => [...prev, { role: 'assistant', content: res.reply }]);
+    } catch (err) {
+      setBotMessages((prev) => [...prev, { role: 'system', content: 'Chatbot error. Please try again.' }]);
+    } finally {
+      setBotLoading(false);
     }
   };
 
@@ -141,6 +219,14 @@ export default function Dashboard() {
             </button>
             
             <div className="header-user-info">
+              <button
+                onClick={() => { console.log('Chatbot clicked'); setShowBot(true); }}
+                className="btn btn-secondary"
+                type="button"
+                style={{ pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
+              >
+                Chatbot
+              </button>
               <p className="header-user-email">{user?.email}</p>
               <button
                 onClick={handleLogout}
@@ -194,14 +280,32 @@ export default function Dashboard() {
                 <h2 className="dashboard-results-header">
                   Found {papers.length} papers
                 </h2>
+                <div className="dashboard-results-actions" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <button
+                    className="btn btn-secondary"
+                    disabled={selectedForCompare.length < 2}
+                    onClick={() => { console.log('Compare clicked'); setShowCompare(true); }}
+                    type="button"
+                    style={{ pointerEvents: 'auto', position: 'relative', zIndex: 2 }}
+                  >
+                    Compare Selected ({selectedForCompare.length})
+                  </button>
+                </div>
                 <div className="dashboard-results-grid">
-                  {papers.map((paper, index) => (
-                    <PaperCard
-                      key={index}
-                      paper={paper}
-                      onAskQuestion={() => handleAskQuestion(paper)}
-                    />
-                  ))}
+                  {papers.map((paper, index) => {
+                    const urlKey = paper.url || paper.pdf_url || paper.paper?.url;
+                    const isSelected = !!selectedForCompare.find((p) => (p.url || p.pdf_url || p.paper?.url) === urlKey);
+                    return (
+                      <PaperCard
+                        key={index}
+                        paper={paper}
+                        onAskQuestion={() => handleAskQuestion(paper)}
+                        selectable
+                        selected={isSelected}
+                        onToggleSelect={() => toggleSelectForCompare(paper)}
+                      />
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -248,6 +352,80 @@ export default function Dashboard() {
             setSelectedPaper(null);
           }}
         />
+      )}
+
+      {/* Compare Modal (lightweight inline modal) */}
+      {showCompare && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" style={{ zIndex: 9999 }}>
+          <div className="modal">
+            <div className="modal-header">
+              <h3>Compare Papers</h3>
+              <button className="btn btn-ghost" onClick={() => setShowCompare(false)}>Close</button>
+            </div>
+            <div className="modal-body">
+              {/* Compare suggestions */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                <button type="button" className="btn btn-outline btn-sm" disabled={compareLoading || selectedForCompare.length < 2} onClick={() => runCompare('Compare in all aspects: objectives, methods, datasets, results, efficiency, limitations.')}>All aspects</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={compareLoading || selectedForCompare.length < 2} onClick={() => runCompare('Compare the methodologies used in each paper.')}>Methods</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={compareLoading || selectedForCompare.length < 2} onClick={() => runCompare('Compare the key results and reported metrics across the papers.')}>Results</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={compareLoading || selectedForCompare.length < 2} onClick={() => runCompare('Compare limitations and future work discussed in the papers.')}>Limitations</button>
+                <button type="button" className="btn btn-outline btn-sm" disabled={compareLoading || selectedForCompare.length < 2} onClick={() => runCompare('Compare datasets and evaluation protocols used by each paper.')}>Datasets</button>
+              </div>
+              <p>Select at least 2 papers above, then enter a comparison query (e.g., "methods", "results", "limitations").</p>
+              <form onSubmit={(e) => { e.preventDefault(); const q = e.target.elements.cq.value.trim(); if (q) runCompare(q); }}>
+                <input name="cq" className="input" placeholder="Comparison query (e.g., methods, limitations)" required />
+                <button type="submit" className="btn btn-primary" disabled={compareLoading || selectedForCompare.length < 2}>
+                  {compareLoading ? 'Comparing...' : 'Run Compare'}
+                </button>
+              </form>
+              {selectedForCompare.length < 2 && (
+                <p style={{ marginTop: '0.5rem', color: 'var(--muted-foreground)' }}>Select at least 2 papers with valid links.</p>
+              )}
+              {compareResult && (
+                <div className="comparison-result" style={{ marginTop: '1rem', whiteSpace: 'pre-wrap' }}>
+                  {compareResult.comparison || JSON.stringify(compareResult, null, 2)}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Chatbot Modal */}
+      {showBot && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" style={{ zIndex: 9999 }}>
+          <div className="modal">
+            <div className="modal-header">
+              <h3>PaperLens Chatbot</h3>
+              <button className="btn btn-ghost" onClick={() => setShowBot(false)}>Close</button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div className="chat-log" style={{ maxHeight: '40vh', overflowY: 'auto', padding: '0.5rem', border: '1px solid var(--border)', borderRadius: 8 }}>
+                {botMessages.length === 0 && (
+                  <p style={{ color: 'var(--muted-foreground)' }}>Ask anything. Uses your configured Gemini API key.</p>
+                )}
+                {botMessages.map((m, i) => (
+                  <div key={i} style={{ margin: '0.25rem 0', whiteSpace: 'pre-wrap' }}>
+                    <strong>{m.role === 'user' ? 'You' : m.role === 'assistant' ? 'Assistant' : 'System'}:</strong> {m.content}
+                  </div>
+                ))}
+              </div>
+              <form onSubmit={sendBotMessage} className="chat-input-container" style={{ display: 'flex', gap: '0.5rem' }}>
+                <input
+                  type="text"
+                  value={botInput}
+                  onChange={(e) => setBotInput(e.target.value)}
+                  placeholder={botLoading ? 'Thinking...' : 'Type a message...'}
+                  disabled={botLoading}
+                  className="chat-input"
+                />
+                <button type="submit" className="btn btn-primary" disabled={botLoading || !botInput.trim()}>
+                  {botLoading ? 'Sending...' : 'Send'}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

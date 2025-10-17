@@ -24,6 +24,7 @@ from enhanced_rag_service import (
     vector_stores as enhanced_vector_stores
 )
 from multi_paper_comparison import compare_multiple_papers, synthesize_across_papers
+import google.generativeai as genai
 
 load_dotenv()
 
@@ -40,10 +41,11 @@ db = client[DATABASE_NAME]
 # -----------------------
 # CORS
 # -----------------------
-origins = [os.getenv('FRONTEND_URL', 'http://localhost:3000')]
+origins = [os.getenv('FRONTEND_URL', 'http://localhost:3000'), os.getenv('VITE_FRONTEND_URL', '')]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=[o for o in origins if o],
+    allow_origin_regex=".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -63,6 +65,7 @@ class SearchRequest(BaseModel):
 class FetchPaperRequest(BaseModel):
     pdf_url: str
     paper_title: str
+    paper_info: Optional[dict] = None
 
 class QuestionRequest(BaseModel):
     pdf_url: str
@@ -85,6 +88,9 @@ class SynthesisRequest(BaseModel):
     paper_ids: List[str]
     papers_info: List[dict]
     synthesis_query: str
+
+class ChatbotRequest(BaseModel):
+    message: str
 
 # -----------------------
 # Async fetch papers
@@ -192,17 +198,19 @@ async def fetch_paper(request: FetchPaperRequest, decoded=Depends(verify_token))
 async def fetch_paper_enhanced(request: FetchPaperRequest, decoded=Depends(verify_token)):
     pdf_url = request.pdf_url
     paper_title = request.paper_title
+    incoming_info = request.paper_info or {}
     if not pdf_url:
         raise HTTPException(status_code=400, detail="PDF URL is required")
 
     try:
         paper_id = get_enhanced_paper_id(pdf_url)
+        # Merge incoming paper_info (from frontend) with required fields
         paper_info = {
             'url': pdf_url,
             'title': paper_title,
-            'authors': '',
-            'year': '',
-            'abstract': ''
+            'authors': incoming_info.get('authors', ''),
+            'year': incoming_info.get('year', ''),
+            'abstract': incoming_info.get('abstract', '')
         }
         vector_store, source_type = process_paper_with_source_priority(paper_info, paper_id)
         enhanced_vector_stores[paper_id] = vector_store
@@ -285,16 +293,25 @@ async def ask_question_enhanced(request: EnhancedQuestionRequest, decoded=Depend
 # -----------------------
 @app.post("/api/compare-papers")
 async def compare_papers(request: ComparisonRequest, decoded=Depends(verify_token)):
-    if not request.paper_ids or len(request.paper_ids) < 2:
-        raise HTTPException(status_code=400, detail="At least 2 paper IDs required")
+    # Derive paper_ids from provided papers_info URLs to match internal vector store keys
+    derived_ids = []
+    if request.papers_info:
+        for info in request.papers_info:
+            url = info.get('url')
+            if url:
+                derived_ids.append(get_enhanced_paper_id(url))
+    # Fallback to provided IDs if no papers_info
+    paper_ids = derived_ids if len(derived_ids) >= 2 else (request.paper_ids or [])
+    if not paper_ids or len(paper_ids) < 2:
+        raise HTTPException(status_code=400, detail="At least 2 papers required for comparison")
     if not request.comparison_query:
         raise HTTPException(status_code=400, detail="Comparison query is required")
     try:
-        result = await compare_multiple_papers(request.paper_ids, request.papers_info, request.comparison_query)
+        result = await compare_multiple_papers(paper_ids, request.papers_info, request.comparison_query)
         user_id = decoded['uid']
         await db.comparisons.insert_one({
             "user_id": user_id,
-            "paper_ids": request.paper_ids,
+            "paper_ids": paper_ids,
             "comparison_query": request.comparison_query,
             "result": result,
             "timestamp": datetime.now(timezone.utc).isoformat()
@@ -322,6 +339,33 @@ async def synthesize_papers(request: SynthesisRequest, decoded=Depends(verify_to
         print(f"[ERROR] Synthesize papers failed: {e}")
         import traceback
         traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+# -----------------------
+# Simple Project Chatbot
+# -----------------------
+@app.post("/api/chatbot")
+async def chatbot(request: ChatbotRequest, decoded=Depends(verify_token)):
+    """Chatbot constrained to project-related topics (PaperLens usage, features, troubleshooting)."""
+    try:
+        api_key = os.getenv('GOOGLE_GEMINI_API_KEY')
+        if not api_key:
+            raise HTTPException(status_code=500, detail="GOOGLE_GEMINI_API_KEY not configured")
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel("gemini-2.0-flash-exp")
+        system = (
+            "You are PaperLens Assistant for the Paper-Lens-AI-Research-Assistant project. "
+            "Only answer questions about: using the app (search, ask question, compare, chatbot), "
+            "troubleshooting, setup, authentication, environment variables, and how features work. "
+            "If asked about unrelated topics, politely decline with a brief note that you're limited to the project."
+        )
+        prompt = f"{system}\n\nUser: {request.message}\nAssistant:"
+        response = await asyncio.to_thread(model.generate_content, prompt)
+        return {"reply": getattr(response, 'text', str(response))}
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[ERROR] Chatbot failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # -----------------------

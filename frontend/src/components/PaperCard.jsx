@@ -1,9 +1,23 @@
 import React from 'react';
 
-export default function PaperCard({ paper, onAskQuestion }) {
+export default function PaperCard({ paper, onAskQuestion, selectable = false, selected = false, onToggleSelect }) {
+  const hasUrl = !!(paper?.url || paper?.pdf_url || paper?.paper?.url);
   return (
     <div className="paper-card" data-testid="paper-card">
       <div className="paper-card-header">
+        {selectable && (
+          <label className="paper-select" title={hasUrl ? 'Select for comparison' : 'No valid link to compare'} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginRight: '0.5rem' }}>
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelect}
+              style={{ transform: 'scale(1.3)' }}
+            />
+            <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+              {selected ? 'Selected' : 'Select'}
+            </span>
+          </label>
+        )}
         <h3 className="paper-card-title">
           {paper.title}
         </h3>

@@ -42,7 +42,9 @@ export default function ChatModal({ paper, token, onClose }) {
         authors: paper.authors,
         year: paper.year,
         abstract: paper.abstract,
-        url: pdfUrl
+        url: pdfUrl,
+        pdf_url: paper.pdf_url || pdfUrl,
+        externalIds: paper.external_ids || paper.externalIds || {},
       };
 
       const result = await fetchPaperEnhanced(pdfUrl, paper.title, paperInfo, token);
@@ -95,7 +97,9 @@ export default function ChatModal({ paper, token, onClose }) {
         authors: paper.authors,
         year: paper.year,
         abstract: paper.abstract,
-        url: pdfUrl
+        url: pdfUrl,
+        pdf_url: paper.pdf_url || pdfUrl,
+        externalIds: paper.external_ids || paper.externalIds || {},
       };
 
       const response = await askQuestionEnhanced(pdfUrl, userMessage, paperInfo, token);
@@ -115,6 +119,37 @@ export default function ChatModal({ paper, token, onClose }) {
         role: 'system',
         content: 'Failed to get answer. Please try again.'
       }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const quickAsk = async (template) => {
+    if (loading || !paperReady) return;
+    setInput('');
+    setMessages(prev => [...prev, { role: 'user', content: template }]);
+    setLoading(true);
+    try {
+      const pdfUrl = paper.url || paper.pdf_url || paper.paper?.url;
+      const paperInfo = {
+        title: paper.title,
+        authors: paper.authors,
+        year: paper.year,
+        abstract: paper.abstract,
+        url: pdfUrl,
+        pdf_url: paper.pdf_url || pdfUrl,
+        externalIds: paper.external_ids || paper.externalIds || {},
+      };
+      const response = await askQuestionEnhanced(pdfUrl, template, paperInfo, token);
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        content: response.answer || 'No answer.',
+        confidence: response.confidence,
+        sourceType: response.source_type,
+        disclaimer: response.disclaimer,
+      }]);
+    } catch (err) {
+      setMessages(prev => [...prev, { role: 'system', content: 'Failed to get answer. Try again.' }]);
     } finally {
       setLoading(false);
     }
@@ -148,6 +183,15 @@ export default function ChatModal({ paper, token, onClose }) {
 
         {/* Messages */}
         <div className="modal-body" data-testid="chat-messages">
+          {/* Quick suggestions */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('Summarize this paper in 5 bullet points.')}>Summarize</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('What are the main contributions of this paper?')}>Contributions</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('Describe the methodology and key components.')}>Methods</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('Summarize the key results and metrics.')}>Results</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('What are the limitations and future work?')}>Limitations</button>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => quickAsk('List 5 open questions or future directions implied by this work.')}>Open questions</button>
+          </div>
           {processingPaper && (
             <div className="processing-indicator">
               <div className="processing-spinner"></div>

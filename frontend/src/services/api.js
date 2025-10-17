@@ -1,4 +1,6 @@
-const API_URL = import.meta.env.VITE_BACKEND_URL;
+const API_URL = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_BACKEND_URL)
+  ? import.meta.env.VITE_BACKEND_URL
+  : (typeof window !== 'undefined' ? (window.__BACKEND_URL__ || 'http://localhost:8000') : 'http://localhost:8000');
 
 // Helper to get cached data
 const getCachedData = (key) => {
@@ -209,5 +211,20 @@ export const synthesizePapers = async (paperIds, papersInfo, synthesisQuery, tok
     throw new Error('Failed to synthesize papers');
   }
   
+  return response.json();
+};
+
+export const chatbotMessage = async (message, token) => {
+  const response = await fetch(`${API_URL}/api/chatbot`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: JSON.stringify({ message })
+  });
+  if (!response.ok) {
+    throw new Error('Chatbot request failed');
+  }
   return response.json();
 };

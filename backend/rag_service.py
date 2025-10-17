@@ -9,6 +9,8 @@ import uuid
 from dotenv import load_dotenv
 import google.generativeai as genai
 import asyncio
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse, parse_qs
 
 load_dotenv()
 
@@ -52,12 +54,107 @@ class VectorStore:
         
         return [self.chunks[i] for i in top_k_indices]
 
-def download_pdf(url: str) -> Optional[bytes]:
-    """Download PDF from URL"""
+def resolve_pdf_url(url: str) -> Optional[str]:
+    """Resolve landing page URLs to direct PDF URLs when possible (arXiv, OpenReview, HTML links)."""
     try:
-        response = requests.get(url, timeout=30)
-        if response.status_code == 200:
-            return response.content
+        u = (url or '').strip()
+        if not u:
+            return None
+        if u.lower().endswith('.pdf'):
+            return u
+
+        # arXiv abs -> pdf
+        if 'arxiv.org/abs/' in u:
+            paper_id = u.split('arxiv.org/abs/')[1].split('#')[0].split('?')[0]
+            candidate = f"https://arxiv.org/pdf/{paper_id}.pdf"
+            try:
+                ok = requests.head(candidate, allow_redirects=True, timeout=20)
+                if 'pdf' in (ok.headers.get('Content-Type') or '').lower():
+                    return candidate
+            except Exception:
+                pass
+
+        # arXiv /pdf without .pdf
+        if 'arxiv.org/pdf/' in u and not u.lower().endswith('.pdf'):
+            candidate = u + '.pdf'
+            try:
+                ok = requests.head(candidate, allow_redirects=True, timeout=20)
+                if 'pdf' in (ok.headers.get('Content-Type') or '').lower():
+                    return candidate
+            except Exception:
+                pass
+
+        # OpenReview forum -> pdf?id=
+        if 'openreview.net/forum' in u and 'id=' in u:
+            parsed = urlparse(u)
+            q = parse_qs(parsed.query)
+            pid = q.get('id', [None])[0]
+            if pid:
+                candidate = f"https://openreview.net/pdf?id={pid}"
+                try:
+                    ok = requests.head(candidate, allow_redirects=True, timeout=20)
+                    if 'pdf' in (ok.headers.get('Content-Type') or '').lower():
+                        return candidate
+                except Exception:
+                    pass
+
+        # Follow redirects; if final serves PDF, accept that URL
+        try:
+            r = requests.get(u, allow_redirects=True, timeout=30, stream=True)
+            if r.status_code == 200 and 'pdf' in (r.headers.get('Content-Type') or '').lower():
+                return r.url
+        except Exception:
+            pass
+
+        # If HTML, scan for links ending with .pdf and verify
+        try:
+            r2 = requests.get(u, timeout=30)
+            if r2.status_code == 200 and 'text/html' in (r2.headers.get('Content-Type') or '') and r2.text:
+                pdf_links: list[str] = []
+
+                class LinkParser(HTMLParser):
+                    def handle_starttag(self, tag, attrs):
+                        if tag.lower() == 'a':
+                            href = dict(attrs).get('href', '')
+                            if href and '.pdf' in href.lower():
+                                pdf_links.append(href)
+
+                parser = LinkParser()
+                parser.feed(r2.text)
+
+                for href in pdf_links:
+                    candidate = urljoin(u, href)
+                    try:
+                        ok = requests.head(candidate, allow_redirects=True, timeout=20)
+                        if 'pdf' in (ok.headers.get('Content-Type') or '').lower():
+                            return candidate
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+        return None
+    except Exception as e:
+        print(f"Error resolving PDF URL: {e}")
+        return None
+
+def download_pdf(url: str) -> Optional[bytes]:
+    """Download PDF from URL, verifying content-type."""
+    try:
+        # HEAD first
+        head = requests.head(url, allow_redirects=True, timeout=20)
+        ct = (head.headers.get('Content-Type') or '').lower()
+        if 'pdf' not in ct:
+            # Fallback GET with stream
+            resp = requests.get(url, stream=True, allow_redirects=True, timeout=30)
+            ct = (resp.headers.get('Content-Type') or '').lower()
+            if resp.status_code == 200 and 'pdf' in ct:
+                return resp.content
+            return None
+        # HEAD said PDF; GET bytes
+        resp = requests.get(url, allow_redirects=True, timeout=30)
+        if resp.status_code == 200:
+            return resp.content
         return None
     except Exception as e:
         print(f"Error downloading PDF: {e}")
@@ -99,30 +196,25 @@ def split_text_into_chunks(text: str, chunk_size: int = 1000, overlap: int = 200
     return chunks
 
 def process_pdf_and_create_vectorstore(pdf_url: str, paper_id: str) -> bool:
-    """Download PDF, extract text, and create vector store"""
+    """Resolve and download PDF, extract text, and create vector store."""
     try:
-        # Download PDF
-        pdf_content = download_pdf(pdf_url)
+        resolved = resolve_pdf_url(pdf_url) or pdf_url
+        pdf_content = download_pdf(resolved)
         if not pdf_content:
+            print("No PDF available for URL:", pdf_url)
             return False
-        
-        # Extract text
+
         text = extract_text_from_pdf(pdf_content)
         if not text:
             return False
-        
-        # Split into chunks
+
         chunks = split_text_into_chunks(text)
         if not chunks:
             return False
-        
-        # Create vector store
+
         vector_store = VectorStore(paper_id)
         vector_store.add_documents(chunks)
-        
-        # Store in memory
         vector_stores[paper_id] = vector_store
-        
         return True
     except Exception as e:
         print(f"Error processing PDF: {e}")
@@ -163,17 +255,14 @@ Please provide a clear and concise answer based only on the information in the c
         # Configure Gemini
         genai.configure(api_key=api_key)
         
-        # Create model
-        model = genai.GenerativeModel(
-            model_name='gemini-2.0-flash-exp',
-            system_instruction="You are a helpful research assistant that answers questions based on provided context from research papers."
+        # Create model (no unsupported kwargs)
+        model = genai.GenerativeModel('gemini-2.0-flash-exp')
+        instruction = (
+            "You are a helpful research assistant that answers ONLY from the provided paper context. "
+            "If information is insufficient, say so explicitly."
         )
-        
-        # Generate response
-        response = await asyncio.to_thread(
-            model.generate_content,
-            prompt
-        )
+        full_prompt = f"{instruction}\n\n{prompt}"
+        response = await asyncio.to_thread(model.generate_content, full_prompt)
         
         return response.text
         
