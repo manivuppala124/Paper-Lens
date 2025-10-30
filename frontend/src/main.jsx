@@ -7,7 +7,5 @@ const rootElement = document.getElementById("root");
 const root = createRoot(rootElement); // Ensure this is called only once
 
 root.render(
-  <StrictMode>
     <App />
-  </StrictMode>
 );
