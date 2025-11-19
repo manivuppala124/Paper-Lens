@@ -93,8 +93,8 @@ PaperLens is an AI-powered research assistant that streamlines academic research
    │ Fetch    │◄─────────────────────┤ Semantic       │
    │ Embed    │                      │ Scholar        │
    │ Retrieve │                      │ arXiv          │
-   │ Generate │                      │ Unpaywall      │
-   └────┬─────┘                      └────────────────┘
+   │ Generate │                      |________________|
+   └────┬─────┘                      
         │
    ┌────▼─────┐      ┌──────────┐
    │  Vector  │      │ MongoDB  │
@@ -136,7 +136,6 @@ PaperLens is an AI-powered research assistant that streamlines academic research
 ### Data Sources
 - **Semantic Scholar API**: Primary source for academic papers
 - **arXiv API**: Physics, CS, and math papers
-- **Unpaywall API**: Open access paper discovery
 
 ---
 
@@ -200,13 +199,12 @@ PaperLens is an AI-powered research assistant that streamlines academic research
 
 4. **Run development server**
    ```bash
-   npm run dev
+   npm start
    ```
 
 5. **Access the application**
    - Frontend: `http://localhost:3000`
    - Backend API: `http://localhost:8000`
-   - API Docs: `http://localhost:8000/docs`
 
 ---
 
@@ -243,7 +241,6 @@ PaperLens is an AI-powered research assistant that streamlines academic research
 
 ### Analysis Tools
 - `POST /api/compare-papers` - Compare multiple papers
-- `POST /api/synthesize-papers` - Synthesize insights across papers
 
 ### User Management
 - `POST /api/user/save-paper` - Save paper to user library
@@ -276,7 +273,6 @@ To maximize full-text access, the system tries sources in this order:
 1. **Direct PDF URL** (from search results)
 2. **Semantic Scholar** (by DOI or S2 URL)
 3. **arXiv** (by arXiv ID or title/author search)
-4. **Unpaywall** (open access by DOI)
 5. **Metadata fallback** (title + abstract only)
 
 ### Confidence Scoring
@@ -421,8 +417,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 👥 Authors
 
-- **Manikanta Vuppala** - *Initial work* - [YourGitHub](https://github.com/manivuppala)
 - **Rohith Gande** - [YourGitHub](https://github.com/Rohith-gande)
+- **Manikanta Vuppala** - [YourGitHub](https://github.com/manivuppala)
 
 ---
 
